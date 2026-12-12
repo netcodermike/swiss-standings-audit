@@ -17,17 +17,16 @@ catch (Exception error) when (error is IOException or JsonException or FormatExc
 
 static object Analyze(JsonElement input)
 {
-    var players = input.GetProperty("players").EnumerateArray()
-        .Select(item => item.GetString() ?? "").ToArray();
-    if (players.Length == 0 || players.Any(string.IsNullOrWhiteSpace) || players.Distinct().Count() != players.Length)
+    var players = input.GetProperty("players").EnumerateArray().Select(ReadName).ToArray();
+    if (players.Length == 0 || players.Any(string.IsNullOrEmpty) || players.Distinct(StringComparer.Ordinal).Count() != players.Length)
         throw new ArgumentException("Expected unique player names");
     var points = players.ToDictionary(player => player, _ => 0m);
     var opponents = players.ToDictionary(player => player, _ => new List<string>());
     foreach (var game in input.GetProperty("games").EnumerateArray())
     {
         if (game.GetArrayLength() != 3) throw new ArgumentException("Expected a three-field result");
-        var white = game[0].GetString() ?? "";
-        var black = game[1].GetString() ?? "";
+        var white = ReadName(game[0]);
+        var black = ReadName(game[1]);
         if (white == black || !points.ContainsKey(white) || !points.ContainsKey(black))
             throw new ArgumentException("Invalid pairing");
         var score = game[2].GetString() switch
@@ -40,8 +39,20 @@ static object Analyze(JsonElement input)
         opponents[white].Add(black);
         opponents[black].Add(white);
     }
-    var standings = players.Select(name => new { name, points = points[name], buchholz = opponents[name].Sum(opponent => points[opponent]) })
+    var sorted = players.Select(name => new {
+            name, points = points[name], buchholz = opponents[name].Sum(opponent => points[opponent]),
+            gamesPlayed = opponents[name].Count
+        })
         .OrderByDescending(row => row.points).ThenByDescending(row => row.buchholz)
         .ThenBy(row => row.name, StringComparer.Ordinal).ToArray();
+    var place = 1;
+    var standings = sorted.Select((row, index) =>
+    {
+        if (index > 0 && (row.points != sorted[index - 1].points || row.buchholz != sorted[index - 1].buchholz))
+            place = index + 1;
+        return new { row.name, row.points, row.buchholz, place, row.gamesPlayed };
+    }).ToArray();
     return new { leader = standings[0].name, count = standings.Length, standings };
 }
+
+static string ReadName(JsonElement value) => value.GetString()?.Trim() ?? "";
